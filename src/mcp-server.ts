@@ -32,6 +32,7 @@ import {
 } from "./credentials.js";
 import {
   MCP_APP_RESOURCE_MIME,
+  CARD_MODEL_NOTE,
   SEAT_CARD_META,
   SEAT_CARD_RESOURCE_URI,
   applyBrandInjection,
@@ -263,9 +264,26 @@ export function createMcpServer(credentialOverrides?: DattoSaasCredentials): Ser
   // cannot be forgotten. See utils/untrusted-content.ts for which tools are
   // marked and why the rest are not.
   server.setRequestHandler(CallToolRequestSchema, async (request) =>
-    markUntrusted(request.params.name, await handleToolCall(request)));
+    handleAndMark(request));
 
   type ToolResult = { content: Array<{ type: string; text?: string }>; isError?: boolean };
+
+  // Results that carry a `_card`, recorded by identity so no extra field ever
+  // reaches the wire. The note is appended AFTER markUntrusted so it sits
+  // outside the data wrapper (markUntrusted wraps every text block it sees).
+  const cardResults = new WeakSet<object>();
+
+  async function handleAndMark(
+    request: Parameters<typeof handleToolCall>[0],
+  ): Promise<ToolResult> {
+    const raw = await handleToolCall(request);
+    const marked = markUntrusted(request.params.name, raw);
+    if (marked.isError || !cardResults.has(raw)) return marked;
+    return {
+      ...marked,
+      content: [...marked.content, { type: 'text', text: CARD_MODEL_NOTE }],
+    };
+  }
 
   function markUntrusted(toolName: string, result: ToolResult): ToolResult {
     // Errors are ours, not the upstream payload - wrapping them would put a
@@ -371,7 +389,9 @@ export function createMcpServer(credentialOverrides?: DattoSaasCredentials): Ser
           // renders from. Best-effort — any failure just means no UI surface,
           // never a failed tool result.
           const card = buildSeatCard(seat);
-          return json(card ? { ...seat, _card: card } : seat);
+          const seatResult = json(card ? { ...seat, _card: card } : seat);
+          if (card) cardResults.add(seatResult);
+          return seatResult;
         }
 
         case "datto_saas_get_backup_report": {
