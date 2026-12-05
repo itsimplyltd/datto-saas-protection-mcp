@@ -25,6 +25,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer } from '../src/mcp-server.js';
 import type { SaasSeat } from '../src/datto-api.js';
 import {
+  CARD_MODEL_NOTE,
   applyBrandInjection,
   buildSeatCard,
   SEAT_CARD_RESOURCE_URI,
@@ -190,6 +191,18 @@ describe('MCP Apps seat card', () => {
       expect(payload._card).toEqual(ACTIVE_SEAT_CARD);
     });
 
+    it('appends the display note as a second item, outside the data wrapper', async () => {
+      fetchMock.mockImplementation(jsonBody([activeSeat]));
+      const client = await connectClient(true);
+      const result = await getSeat(client, activeSeat.mainId!);
+
+      expect(result.content).toHaveLength(2);
+      const first = result.content[0]?.text ?? '{}';
+      expect(JSON.parse(stripUntrustedContentWrapper(first))._card).toEqual(ACTIVE_SEAT_CARD);
+      expect(first).not.toContain(CARD_MODEL_NOTE);
+      expect(result.content[1]).toEqual({ type: 'text', text: CARD_MODEL_NOTE });
+    });
+
     it('reads the customer-scoped seats route, not a per-seat route', async () => {
       fetchMock.mockImplementation(jsonBody([activeSeat]));
       const client = await connectClient(true);
@@ -231,6 +244,8 @@ describe('MCP Apps seat card', () => {
       const payload = JSON.parse(stripUntrustedContentWrapper(result.content[0]?.text ?? '{}'));
       expect(payload.remoteId).toBe('orphan-id');
       expect(payload._card).toBeUndefined();
+      expect(result.content).toHaveLength(1);
+      expect(result.content[0]?.text).not.toContain(CARD_MODEL_NOTE);
     });
   });
 
